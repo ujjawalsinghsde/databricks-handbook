@@ -1,201 +1,182 @@
-# 🔐 Databricks Security Overview
+# **Databricks Security: Layers, Secrets, and Data-Level Protection**
 
-This document provides a detailed explanation of various security features in Databricks, including:
+## **1. Security Layers in Databricks**
+Databricks security is built in layers. A good way to remember it is: **Who are you? → What can you do? → Is the data protected? → Can you reach the network? → Is it logged?**
 
-- Databricks Security Overview
-- Secret Management
-- Row-Level Security (RLS)
-- Column-Level Security (CLS)
-- Dynamic Views
-- Unity Catalog-based Governance (Bonus)
+| Layer              | Question it answers           | Main features                                                              |
+| ------------------ | ----------------------------- | -------------------------------------------------------------------------- |
+| Authentication     | Who are you?                  | SSO, SCIM, OAuth, personal access tokens                                   |
+| Authorization      | What are you allowed to do?   | Unity Catalog privileges, workspace ACLs, secret ACLs                      |
+| Data protection    | Is data safe at rest and in transit? | TLS in transit, cloud encryption at rest, customer-managed keys     |
+| Network security   | Can you reach the platform?   | IP access lists, PrivateLink, secure cluster connectivity, customer-managed VPC |
+| Auditing           | What happened and who did it? | Audit logs, system tables                                                  |
 
----
+**Interview answer:**
 
-## 🧱 1. Databricks Security Overview
+"Databricks provides layered security: SSO and OAuth for authentication, Unity Catalog for authorization, encryption in transit and at rest, network controls like IP access lists and PrivateLink, and audit logs for monitoring."
 
-Databricks provides an **enterprise-grade security model** to protect data, workloads, and infrastructure. It is built with several layers of protection, enabling secure data processing, access management, and compliance.
+### **Network security terms (commonly asked)**
 
-### 🔑 Key Components of Databricks Security:
+| Term                              | Meaning                                                                 |
+| --------------------------------- | ----------------------------------------------------------------------- |
+| IP access lists                   | Allow workspace access only from approved IP ranges                     |
+| Secure cluster connectivity       | Cluster nodes have **no public IPs**; they connect out to the control plane |
+| PrivateLink                       | Private connectivity so traffic does not travel over the public internet |
+| Customer-managed VPC              | You control the network where the data plane runs                       |
+| Customer-managed keys (CMK)       | You control the encryption keys for data and workspace storage          |
 
-| Component        | Description |
-|------------------|-------------|
-| **Authentication** | Validates user identity using systems like SSO, personal access tokens, or OAuth. |
-| **Authorization**  | Controls what users or groups can do with specific resources (tables, notebooks, clusters, etc.). |
-| **Data Protection**| Encrypts data both in transit (TLS/HTTPS) and at rest (cloud KMS). |
-| **Network Security** | Includes IP access lists, private link support, and secure VPC peering. |
-| **Auditing & Monitoring** | Captures logs of user activities and resource usage for security review. |
+## **2. Secret Management**
+Secrets let you use passwords, API keys and tokens in code **without writing them in notebooks or repos**.
 
----
+### **Core concepts**
 
-## 🔐 2. Secret Management in Databricks
+| Concept      | Meaning                                                              |
+| ------------ | -------------------------------------------------------------------- |
+| Secret       | A key-value pair holding a sensitive value                           |
+| Secret scope | A named, access-controlled container that holds secrets              |
+| Secret ACL   | Permission on a scope for a user or group                            |
 
-Secret Management allows you to **store and access sensitive credentials securely**, without exposing them in code or notebooks.
+### **Secret scope types**
 
-### ✅ Use Cases:
-- API Keys for 3rd-party services (e.g., Stripe, AWS)
-- Database usernames and passwords
-- Private tokens or certificates
+| Type                       | Where secrets are stored                                  |
+| -------------------------- | --------------------------------------------------------- |
+| Databricks-backed scope    | Encrypted store managed by Databricks (works on all clouds) |
+| Key Vault-backed scope     | Azure Key Vault (Azure Databricks only)                   |
 
-### 📁 Secret Scope:
-A secret scope is like a secure folder that stores your secrets.
+On AWS, the common choice is a **Databricks-backed scope**. If your organization uses AWS Secrets Manager, you usually fetch from it directly using an IAM role instead.
 
-### 🧰 Creating a Secret Scope:
-You can create secret scopes using the Databricks CLI:
+### **Secret ACL permissions**
+
+| Permission | What it allows                                |
+| ---------- | --------------------------------------------- |
+| `READ`     | Read secret values and list secrets           |
+| `WRITE`    | Read, write and delete secrets                |
+| `MANAGE`   | Everything above plus managing scope ACLs     |
+
+### **Commands (new Databricks CLI)**
+
 ```bash
-databricks secrets create-scope --scope my-scope
+databricks secrets create-scope my-scope
+databricks secrets put-secret my-scope db-password
+databricks secrets list-secrets my-scope
+databricks secrets put-acl my-scope analyst_group READ
 ```
 
-### 🔑 Adding Secrets to Scope:
-
-```bash
-databricks secrets put --scope my-scope --key my-secret-key
-```
-
-### 🔎 Accessing Secrets in Notebooks:
+### **Using secrets in a notebook**
 
 ```python
-dbutils.secrets.get(scope="my-scope", key="my-secret-key")
+password = dbutils.secrets.get(scope="my-scope", key="db-password")
+
+df = (spark.read.format("jdbc")
+      .option("url", "jdbc:postgresql://host:5432/db")
+      .option("user", "etl_user")
+      .option("password", password)
+      .load())
 ```
 
-### 🔐 Security Notes:
+### **Using secrets in cluster Spark config**
 
-* Secrets are stored encrypted.
-* Secrets are not visible when printed.
-* You can set **access control** on secret scopes.
-
----
-
-## 📊 3. Row-Level Security (RLS)
-
-**Row-Level Security** controls access to **specific rows in a table** based on the user who is querying the data.
-
-### 🔍 Why Use RLS?
-
-To make sure users only see data they are authorized to see, such as:
-
-* A sales manager only sees their region’s data.
-* An HR user only sees their department’s records.
-
-### 🧩 Example Using Dynamic View:
-
-```sql
-CREATE OR REPLACE VIEW secure_orders AS
-SELECT *
-FROM orders
-WHERE region = current_user_region();  -- Assume this function maps user to region
+```
+spark.hadoop.fs.s3a.secret.key {{secrets/my-scope/aws-secret-key}}
 ```
 
-### 🧠 Implementation Strategy:
+### **Important points**
+- Secret values print as `[REDACTED]` in notebook output.
+- Redaction is **not a perfect protection**: a user with `READ` access can still get the value by transforming it (for example, printing it character by character). Control access with ACLs, do not rely on redaction.
+- Give jobs and pipelines access through a **service principal**, and give the scope `READ` only to the groups that need it.
+- For AWS credentials, prefer **IAM roles or Unity Catalog storage credentials** over storing keys in secrets.
 
-* Create a mapping of users to access rights (region, department, etc.)
-* Apply filtering logic in a **SQL View** or **Dynamic View**
+**Interview answer:**
 
----
+"I store credentials in a secret scope and read them with `dbutils.secrets.get`, so nothing sensitive is in the notebook or Git. I restrict who can read the scope using secret ACLs and, where possible, use IAM roles or storage credentials so no long-lived keys are needed."
 
-## 🧱 4. Column-Level Security (CLS)
+## **3. Data-Level Security: Which Approach to Use?**
+The detailed syntax for row filters and column masks is in Part 2. This section helps you **choose** the right approach.
 
-**Column-Level Security** restricts access to **specific columns** for different users or groups. This is important for protecting sensitive information such as:
+| Approach                  | How it works                                           | When to use                                                  |
+| ------------------------- | ------------------------------------------------------ | ------------------------------------------------------------ |
+| Table privileges          | Grant or revoke access to the whole table              | Simple, all-or-nothing access                                |
+| Row filter                | Rule on the table that hides rows                      | Different users should see different rows                    |
+| Column mask               | Rule on a column that hides or masks values            | Sensitive columns such as PII or salary                      |
+| Dynamic view              | View that changes results by user or group             | Older workloads, or when a view is already the access layer  |
+| Separate view per group   | A different view for each audience                     | Very few groups, simple needs (does not scale)               |
 
-* Salary
-* Personal Identification Numbers (SSN, PAN, etc.)
-* Health records
-
-### 🛠 Approaches to Implement CLS:
-
-1. **Create separate views** for each user group.
-2. **Mask sensitive columns** based on user identity using logic in views.
-3. **Use Unity Catalog** to grant fine-grained column-level permissions.
-
-### 📌 Example:
+### **Scalable pattern for Row-Level Security: the mapping table**
+Instead of hardcoding users in the logic, keep access rules in a table.
 
 ```sql
-CREATE OR REPLACE VIEW secure_employees AS
-SELECT 
-  employee_id,
-  name,
-  CASE 
-    WHEN current_user() = 'admin@databricks.com' THEN salary
-    ELSE NULL
-  END AS salary
-FROM employees;
+-- Access mapping table
+CREATE TABLE prod_catalog.security.user_region_map (
+  group_name STRING,
+  region     STRING
+);
+
+-- Row filter function using the mapping
+CREATE FUNCTION prod_catalog.security.region_filter(region STRING)
+RETURN EXISTS (
+  SELECT 1
+  FROM prod_catalog.security.user_region_map m
+  WHERE m.region = region
+    AND is_account_group_member(m.group_name)
+);
 ```
 
----
+Now access changes by updating one small table, not by editing every view or function.
 
-## 👁️ 5. Dynamic Views
-
-Dynamic Views are **SQL views that return different results based on who is running the query**. They use context functions like `current_user()` or `is_member()`.
-
-### 🔧 Key Functions:
-
-* `current_user()` – Returns the username of the person running the query.
-* `is_member('group_name')` – Returns true if the user is in the specified group.
-
-### ✅ Use Case:
-
-You want a single view that filters or masks data for different users.
-
-### 🧪 Example:
+### **Dynamic view example (group-based masking)**
 
 ```sql
-CREATE OR REPLACE VIEW secure_sales AS
+CREATE OR REPLACE VIEW prod_catalog.sales.secure_sales AS
 SELECT
   order_id,
   region,
-  CASE 
-    WHEN is_member('managers') THEN revenue
-    ELSE NULL
-  END AS revenue
-FROM sales;
+  CASE WHEN is_account_group_member('managers') THEN revenue ELSE NULL END AS revenue
+FROM prod_catalog.sales.sales;
 ```
 
-This view shows revenue only to users in the `managers` group.
+### **Group functions: which one to use?**
 
----
+| Function                     | Checks                                  | Recommendation                       |
+| ---------------------------- | --------------------------------------- | ------------------------------------ |
+| `is_account_group_member()`  | Account-level groups                    | **Recommended with Unity Catalog**   |
+| `is_member()`                | Workspace-level groups                  | Legacy; avoid in Unity Catalog       |
+| `current_user()`             | Username of the person running the query | Avoid hardcoding user emails        |
 
-## 📚 6. Unity Catalog Security (Bonus)
+### **Best practices**
+- Check **groups**, not individual emails, inside security logic.
+- Mask sensitive data instead of blocking the whole table when analysts still need the other columns.
+- Apply rules at the **table level** (row filters and masks) so they work no matter how users access the data. A view can be bypassed if users also have direct access to the base table.
+- Test by running queries as users from different groups.
 
-Unity Catalog is Databricks' **centralized data governance layer** that provides fine-grained access control and auditing across all workspaces.
+## **4. Tag-Based Governance (ABAC)**
+Instead of applying rules table by table, you **tag** objects (for example, a column tagged `pii=true`) and apply a policy to the tag. Access policies then follow the tag automatically.
 
-### 🔐 Key Features:
+**Interview answer:**
 
-* Manage permissions at **catalog**, **schema**, **table**, and **column** level.
-* Define **Access Control Lists (ACLs)** for all resources.
-* Use **Attribute-Based Access Control (ABAC)** with tags.
-* Integrated **data lineage**, showing who accessed what and when.
+"Attribute-based access control lets us govern by tags such as `pii` instead of setting rules on each table, which scales better for large catalogs. This is a newer capability, so I confirm availability in our workspace."
 
-### 🧱 Unity Catalog Permissions Model:
+## **5. Corrections from the Original Notes**
+Some examples in common online notes are not correct for Unity Catalog:
 
-| Level        | Resource          | Example                                                               |
-| ------------ | ----------------- | --------------------------------------------------------------------- |
-| Catalog      | `finance_catalog` | `GRANT USAGE ON CATALOG finance_catalog TO group_data_team`           |
-| Schema       | `sales_schema`    | `GRANT SELECT ON SCHEMA sales_schema TO analysts`                     |
-| Table/Column | `sales.orders`    | `GRANT SELECT(order_id, region) ON TABLE sales.orders TO group_sales` |
+| Common claim                                      | Correct information                                                                 |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `GRANT SELECT(col1, col2) ON TABLE ...`           | Unity Catalog has **no column-level GRANT**. Use column masks or views instead.     |
+| `GRANT USAGE ON CATALOG`                          | Use `USE CATALOG` and `USE SCHEMA`.                                                 |
+| `current_user_region()` function                  | Not a built-in function; use a mapping table as shown above.                        |
+| `databricks secrets put --scope --key` (old CLI)  | New CLI uses `put-secret <scope> <key>`.                                            |
+| Secrets are safe because they are redacted        | Redaction can be bypassed; use ACLs.                                                |
 
----
+## **6. Quick Interview Revision**
 
-## ✅ Summary Table
-
-| Security Feature          | Description                | Example                                      |
-| ------------------------- | -------------------------- | -------------------------------------------- |
-| **Secret Management**     | Store credentials securely | `dbutils.secrets.get(...)`                   |
-| **Row-Level Security**    | Filter rows based on user  | `WHERE region = user_region`                 |
-| **Column-Level Security** | Hide or mask columns       | `CASE WHEN is_admin THEN salary ELSE NULL`   |
-| **Dynamic Views**         | Context-based data access  | `current_user(), is_member()`                |
-| **Unity Catalog**         | Central governance         | Catalog/table-level ACLs, column permissions |
-
----
-
-## 📌 Best Practices
-
-* Avoid hardcoding secrets; always use Secret Scopes.
-* Design centralized mappings for RLS (user → region).
-* Mask sensitive data instead of restricting full table access.
-* Use Unity Catalog for enterprise-grade governance.
-* Test views by impersonating different users (if allowed).
-
----
-
-## 🧠 Final Note
-
-Databricks’ layered security and governance features provide flexibility and fine-grained control over data access. With the help of secret scopes, dynamic views, and Unity Catalog, organizations can securely scale analytics across teams while ensuring data privacy and compliance.
+| # | Interview Question                                  | One-Line Answer                                                                                         |
+| - | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| 1 | What are the security layers in Databricks?         | Authentication, authorization, data protection, network security, and auditing.                         |
+| 2 | What is secure cluster connectivity?                | Cluster nodes have no public IPs and connect outbound to the control plane.                             |
+| 3 | What is a secret scope?                             | A named, access-controlled container for secrets.                                                       |
+| 4 | How do you read a secret?                           | `dbutils.secrets.get(scope, key)`.                                                                      |
+| 5 | Are redacted secrets fully safe?                    | No, a user with READ access can still extract the value, so control access with ACLs.                   |
+| 6 | Secret ACL permission levels?                       | READ, WRITE, and MANAGE.                                                                                |
+| 7 | Does Unity Catalog support column-level GRANT?      | No; use column masks or views for column protection.                                                    |
+| 8 | Which group function for Unity Catalog?             | `is_account_group_member()` rather than `is_member()`.                                                  |
+| 9 | Why is a mapping table good for row-level security? | Access rules are stored in one table, so changes do not require editing every view or function.         |
+| 10 | Row filter vs dynamic view?                        | A row filter is attached to the table and cannot be bypassed; a view can be bypassed with direct table access. |
