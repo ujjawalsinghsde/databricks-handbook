@@ -1,199 +1,243 @@
-# 🛡️ Unity Catalog Governance - Users, Groups, Access Control, and Delta Sharing
+# **Unity Catalog Governance: Identities, Privileges, Data Security and Delta Sharing**
 
----
+## **1. Identities in Databricks**
+Unity Catalog does **not create or store users itself**. It uses identities that live at the **Databricks account level**.
 
-## 👤 Manage Users and Groups in Unity Catalog
+There are three types of identities:
 
-Unity Catalog integrates tightly with **identity providers (IdPs)** like **Azure Active Directory (AAD)**, **Okta**, or **SCIM-compatible providers** to manage **users and groups**.
+| Identity          | What it is                                   | Typical use                                   |
+| ----------------- | -------------------------------------------- | --------------------------------------------- |
+| User              | A human identity (email-based)               | Engineers, analysts                           |
+| Group             | A collection of users, groups, and SPs       | `data_engineering_group`, `analyst_group`     |
+| Service Principal | A non-human identity                         | Jobs, CI/CD pipelines, external tools         |
 
-### ✅ Key Concepts
+**Interview answer:**
 
-- **Users**: Individual identities (like analysts, engineers).
-- **Groups**: Collections of users (like `data_science_team`, `finance_team`).
-- **Service Principals**: Non-human identities used for automation/scripts.
+"Unity Catalog uses account-level identities: users, groups and service principals. We assign permissions to groups rather than individuals, and use service principals to run production jobs so they don't depend on any person's account."
 
-### 🔄 How Users and Groups Are Managed
+### **How identities get into Databricks**
 
-| Platform | Description |
-|----------|-------------|
-| Azure Databricks | Uses **Azure AD** for user/group sync |
-| AWS/GCP Databricks | Uses **SCIM APIs** or **Okta** to sync users/groups |
-| Unity Catalog | Inherits users/groups from **Account-level Identity Federation** |
+| Method                  | Description                                                    |
+| ----------------------- | -------------------------------------------------------------- |
+| SCIM provisioning       | Automatically syncs users and groups from Okta, Azure AD, etc. |
+| Account console         | Manual creation of users, groups, service principals           |
+| Identity federation     | Account-level identities are assigned to workspaces            |
+| Terraform / REST API    | Automated, repeatable setup for large organizations            |
 
-> Unity Catalog does **not store users/groups itself**. It **reads them from Databricks account**.
+**Key point:** Groups should be managed in the identity provider (IdP) and synced via SCIM. Avoid managing group membership manually in Databricks.
 
-### 🛠️ Common User Management Tasks
+### **Admin roles (commonly asked)**
 
-#### 1. **Assign User to Group**
-- Done in your Identity Provider (e.g., Azure AD).
-- Groups are synced automatically into Databricks.
+| Role            | Scope                                                          |
+| --------------- | -------------------------------------------------------------- |
+| Account admin   | Manages the account, workspaces, users, and metastores         |
+| Metastore admin | Manages the metastore and can grant privileges on its objects  |
+| Workspace admin | Manages workspace settings, clusters, and workspace users      |
 
-#### 2. **List All Groups**
-In Databricks UI:  
-`Admin Console → Groups`
+## **2. Privilege Model: How Permissions Really Work**
 
-#### 3. **Use Groups in SQL Permissions**
-```sql
-GRANT SELECT ON TABLE finance.revenue TO `finance_team`;
-```
+### **Securable objects**
+A securable object is anything you can grant access on: metastore, catalog, schema, table, view, volume, function, model, external location, storage credential, share, and recipient.
 
-#### 4. **Use Service Principals for Automation**
-
-* Create service principals with limited permissions
-* Used in CI/CD, external tools, pipelines
-
----
-
-## 🔐 Access Control in Unity Catalog
-
-Access control is the heart of **data governance**. Unity Catalog provides **fine-grained access control** using SQL-style `GRANT` and `REVOKE`.
-
-### 🎯 Types of Access Control
-
-| Type                          | Description                              |
-| ----------------------------- | ---------------------------------------- |
-| Catalog-level                 | Access to use or create schemas          |
-| Schema-level                  | Access to create tables/views            |
-| Table/View-level              | Access to read, modify, or manage tables |
-| Function-level                | Permission to execute UDFs               |
-| Row/Column-level *(Advanced)* | Filter or mask data based on identity    |
-
----
-
-### 🧱 Unity Catalog Permission Hierarchy
+### **Privilege inheritance**
+Privileges granted on a parent object are **inherited by all child objects**.
 
 ```
-Metastore
-└── Catalog
-    └── Schema
-        └── Table / View / Function
+GRANT SELECT ON CATALOG prod_catalog TO `analyst_group`;
 ```
 
-Each level can have specific privileges:
+This gives `SELECT` on **all current and future** schemas and tables in that catalog.
 
-| Object     | Common Privileges                   |
-| ---------- | ----------------------------------- |
-| Catalog    | `USAGE`, `CREATE SCHEMA`            |
-| Schema     | `USAGE`, `CREATE TABLE`, `MODIFY`   |
-| Table/View | `SELECT`, `MODIFY`, `READ_METADATA` |
-| Function   | `EXECUTE`                           |
+**Interview answer:**
 
----
+"Unity Catalog privileges are inherited downwards. If I grant SELECT on a schema, the user can read all tables in that schema, including new ones created later."
 
-### ⚙️ How to Assign Access
+### **The USE rule (very common mistake)**
+To read a table, a user needs **all** of these:
 
-#### ✅ SQL Examples
+| Level   | Privilege needed |
+| ------- | ---------------- |
+| Catalog | `USE CATALOG`    |
+| Schema  | `USE SCHEMA`     |
+| Table   | `SELECT`         |
+
+Having `SELECT` on a table alone is **not enough**. Without `USE CATALOG` and `USE SCHEMA`, the user cannot reach the table.
 
 ```sql
--- Give usage access on catalog
-GRANT USAGE ON CATALOG sales_catalog TO `analyst_group`;
-
--- Grant read access to a table
-GRANT SELECT ON TABLE sales_catalog.q1.revenue TO `analyst_group`;
-
--- Revoke all privileges
-REVOKE ALL PRIVILEGES ON TABLE sensitive_data FROM `temp_users`;
+GRANT USE CATALOG ON CATALOG prod_catalog TO `analyst_group`;
+GRANT USE SCHEMA  ON SCHEMA  prod_catalog.sales TO `analyst_group`;
+GRANT SELECT      ON TABLE   prod_catalog.sales.orders TO `analyst_group`;
 ```
 
-#### ✅ Databricks UI
+### **Common privileges**
 
-* Go to **Data > Catalog Explorer**
-* Right-click → **Permissions**
-* Add users/groups and assign privileges
+| Object   | Privileges                                                     |
+| -------- | -------------------------------------------------------------- |
+| Catalog  | `USE CATALOG`, `CREATE SCHEMA`, `ALL PRIVILEGES`               |
+| Schema   | `USE SCHEMA`, `CREATE TABLE`, `CREATE VOLUME`, `CREATE FUNCTION` |
+| Table    | `SELECT`, `MODIFY`                                             |
+| Volume   | `READ VOLUME`, `WRITE VOLUME`                                  |
+| Function | `EXECUTE`                                                      |
+| Any      | `BROWSE` (see metadata only, not the data)                     |
 
-#### ✅ Automation with Terraform / API
-
-* Recommended for large orgs
-* Declarative permission setup
-
----
-
-## 🔄 Delta Sharing (Secure Data Sharing Across Platforms)
-
-Delta Sharing is **an open protocol** developed by Databricks to **securely share data across platforms, clouds, and even outside of Databricks** — without data duplication.
-
----
-
-### 🌍 What Is Delta Sharing?
-
-Delta Sharing allows you to:
-
-* **Share live Delta tables** with external organizations
-* **Consume shared data** in non-Databricks tools (e.g., Pandas, Power BI)
-* **Avoid exporting data as files** (e.g., CSV/Parquet)
-
-> Think of it as **“data API” access to Delta tables** without moving the data.
-
----
-
-### 🔧 How Delta Sharing Works
-
-1. You define **Shares** in Unity Catalog.
-2. Add specific **tables** to the share.
-3. Add **recipients** (other Databricks accounts or external users).
-4. Recipient gets **read-only access** via a secure token.
-
----
-
-### 🧱 Key Objects in Delta Sharing
-
-| Object        | Description                                      |
-| ------------- | ------------------------------------------------ |
-| **Share**     | Logical container for sharing one or more tables |
-| **Recipient** | External user or system receiving the data       |
-| **Table**     | The Delta table you are sharing                  |
-
----
-
-### 🛠️ Delta Sharing - SQL Setup Example
+### **Ownership**
+- Every object has **one owner** (a user, group, or service principal).
+- The owner has full control and can grant privileges on that object.
+- Best practice: make a **group or service principal** the owner, not an individual.
 
 ```sql
--- Create a share
+ALTER TABLE prod_catalog.sales.orders OWNER TO `data_engineering_group`;
+```
+
+### **REVOKE**
+```sql
+REVOKE SELECT ON TABLE prod_catalog.sales.orders FROM `analyst_group`;
+```
+
+Unity Catalog follows an **allow-only** model. There is no `DENY`. If no privilege is granted, access is blocked.
+
+## **3. Row-Level and Column-Level Security**
+Table-level grants are not always enough. Sometimes users can read a table but should not see every row or every column value.
+
+### **Row filters**
+Show only the rows a user is allowed to see.
+
+```sql
+CREATE FUNCTION prod_catalog.security.region_filter(region STRING)
+RETURN IS_ACCOUNT_GROUP_MEMBER('admin_group') OR region = 'INDIA';
+
+ALTER TABLE prod_catalog.sales.orders
+SET ROW FILTER prod_catalog.security.region_filter ON (region);
+```
+
+### **Column masks**
+Hide or mask sensitive column values.
+
+```sql
+CREATE FUNCTION prod_catalog.security.mask_email(email STRING)
+RETURN CASE
+  WHEN IS_ACCOUNT_GROUP_MEMBER('pii_group') THEN email
+  ELSE '*****@*****.com'
+END;
+
+ALTER TABLE prod_catalog.sales.customers
+ALTER COLUMN email SET MASK prod_catalog.security.mask_email;
+```
+
+### **Dynamic views (older approach)**
+A view that uses functions such as `IS_ACCOUNT_GROUP_MEMBER()` to change results by user. Row filters and column masks are the newer, cleaner approach, since they are applied directly on the table.
+
+| Approach        | Applied on | Use case                   |
+| --------------- | ---------- | -------------------------- |
+| Row filter      | Table      | Restrict visible rows      |
+| Column mask     | Column     | Hide sensitive values      |
+| Dynamic view    | View       | Older workaround           |
+
+**Interview answer:**
+
+"For fine-grained security I use row filters to control which rows a user sees and column masks to hide sensitive columns like email or SSN, based on group membership."
+
+## **4. External Locations and Storage Credentials (Deep Dive)**
+These are how Unity Catalog governs access to cloud storage like S3, ADLS, or GCS.
+
+```
+Storage Credential  →  External Location  →  External Table / Volume
+(how to authenticate)  (which path)           (data object)
+```
+
+| Object              | Purpose                                                        |
+| ------------------- | -------------------------------------------------------------- |
+| Storage Credential  | Holds the cloud identity (e.g., an AWS IAM role) used to access storage |
+| External Location   | Links a storage path (e.g., `s3://bucket/path`) with a storage credential |
+
+```sql
+CREATE EXTERNAL LOCATION sales_landing
+URL 's3://my-bucket/sales/'
+WITH (STORAGE CREDENTIAL my_iam_role_cred);
+```
+
+### **Privileges on external locations**
+
+| Privilege                | Meaning                                         |
+| ------------------------ | ----------------------------------------------- |
+| `CREATE EXTERNAL TABLE`  | Create external tables on this path             |
+| `CREATE EXTERNAL VOLUME` | Create external volumes on this path            |
+| `READ FILES`             | Read files directly from the path               |
+| `WRITE FILES`            | Write files directly to the path                |
+
+**Key point:** Users never need direct IAM access to the bucket. Databricks uses the storage credential on their behalf, so access is governed centrally.
+
+## **5. Delta Sharing**
+Delta Sharing is an **open protocol** for securely sharing **live data** without copying it.
+
+### **Two sharing modes (important)**
+
+| Mode                       | Recipient                                | How access works                       |
+| -------------------------- | ---------------------------------------- | -------------------------------------- |
+| Databricks-to-Databricks   | Another Databricks workspace with Unity Catalog | Uses a **sharing identifier**, no token needed |
+| Open sharing               | Any platform (Pandas, Power BI, Spark, etc.)    | Uses a **bearer token / credential file** |
+
+### **Key objects**
+
+| Object    | Description                                        |
+| --------- | -------------------------------------------------- |
+| Share     | Read-only collection of tables, views, volumes     |
+| Recipient | The external party that receives the share         |
+| Provider  | The organization that shares the data              |
+
+### **Setup example**
+
+```sql
+-- 1. Create a share
 CREATE SHARE monthly_sales;
 
--- Add a table to the share
-ALTER SHARE monthly_sales ADD TABLE sales_catalog.q1.transactions;
+-- 2. Add a table to the share
+ALTER SHARE monthly_sales ADD TABLE prod_catalog.sales.orders;
 
--- Create a recipient
-CREATE RECIPIENT partner_a USING IDENTITY '<public-key>' -- or 'TOKEN'
+-- 3a. Recipient on Databricks (D2D) using their sharing identifier
+CREATE RECIPIENT partner_databricks
+USING ID 'aws:us-west-2:<metastore-uuid>';
 
--- Grant the share
-GRANT USAGE ON SHARE monthly_sales TO RECIPIENT partner_a;
+-- 3b. Recipient outside Databricks (open sharing, token-based)
+CREATE RECIPIENT partner_external;
+
+-- 4. Give the recipient access to the share
+GRANT SELECT ON SHARE monthly_sales TO RECIPIENT partner_databricks;
 ```
 
----
+### **Key points**
+- Recipients get **read-only** access.
+- No data copy: the recipient reads from the provider's storage.
+- Access can be revoked anytime with `REVOKE`.
+- Open-sharing tokens can be rotated or have an expiry set.
 
-### 📤 Delta Sharing Use Cases
+**Interview answer:**
 
-* Share data with:
+"Delta Sharing lets us share live Delta tables securely without copying data. For Databricks recipients we use a sharing identifier, and for non-Databricks consumers like Power BI or Pandas we use token-based open sharing. Recipients always get read-only access."
 
-  * Partners or vendors
-  * External auditors
-  * Teams on other clouds
+## **6. Auditing Access (Bonus)**
+Unity Catalog records who accessed what through **system tables** such as `system.access.audit` and `system.access.table_lineage`. These help answer questions like "who read this sensitive table last week?"
 
-* Enable:
+## **7. Best Practices**
+- Grant privileges to **groups**, never to individual users.
+- Manage groups in the IdP and sync with SCIM.
+- Use **service principals** for production jobs and CI/CD.
+- Grant at the **catalog or schema level** to reduce the number of grants.
+- Make groups or service principals the **owners** of objects.
+- Use **row filters and column masks** for PII.
+- Manage permissions with **Terraform** for repeatability.
 
-  * **Real-time access** without copies
-  * **Secure, governed, read-only access**
-  * **Interoperability with BI tools** using native connectors
+## **8. Quick Interview Revision**
 
----
-
-### 📦 Tools That Support Delta Sharing
-
-* **Databricks** (native)
-* **Pandas / Python / Spark**
-* **Power BI, Tableau** via connectors
-* **Non-Databricks Delta Sharing clients**
-
----
-
-## ✅ Summary
-
-| Feature            | Manage Users/Groups       | Access Control      | Delta Sharing          |
-| ------------------ | ------------------------- | ------------------- | ---------------------- |
-| Purpose            | Organize identities       | Control data access | Share data securely    |
-| Mechanism          | SCIM or Identity Provider | SQL GRANT/REVOKE    | Delta Sharing Protocol |
-| Access Granularity | Group/User level          | Object & row/column | Table-level sharing    |
-| Cross-platform     | Yes                       | Yes                 | Yes                    |
-| Automation Ready   | Yes (SCIM, Terraform)     | Yes (Terraform, UI) | Yes (REST API / UI)    |
+| # | Interview Question                                      | One-Line Answer                                                                                          |
+| - | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| 1 | Where does Unity Catalog get users and groups?          | From account-level identities, usually synced from an IdP using SCIM.                                    |
+| 2 | What is a service principal?                            | A non-human identity used for jobs, automation, and CI/CD.                                               |
+| 3 | What are the three identity types?                      | Users, groups, and service principals.                                                                   |
+| 4 | Are privileges inherited?                               | Yes, privileges on a parent (catalog/schema) are inherited by child objects.                             |
+| 5 | What do you need to read a table?                       | `USE CATALOG`, `USE SCHEMA`, and `SELECT`.                                                               |
+| 6 | Does Unity Catalog support DENY?                        | No, it is allow-only; no grant means no access.                                                          |
+| 7 | How do you hide rows or sensitive columns?              | Use row filters and column masks.                                                                        |
+| 8 | How do Storage Credential and External Location differ? | The credential is the authentication identity; the location is the storage path linked to that credential. |
+| 9 | What are the two Delta Sharing modes?                   | Databricks-to-Databricks (sharing identifier) and open sharing (token).                                  |
+| 10 | Can a Delta Sharing recipient write data?              | No, recipients get read-only access.                                                                     |
