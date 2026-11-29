@@ -1,205 +1,86 @@
-# 📘 Databricks: Introduction and Architecture
+# **Databricks: Introduction and Architecture**
 
-## 🧠 What is Databricks?
+## **1. What is Databricks?**
+Databricks is a cloud-based **Lakehouse platform** built on **Apache Spark**. It brings data engineering, analytics, and machine learning into one place, and runs on AWS, Azure, and GCP.
 
-Databricks is a **cloud-based platform** built for working with **big data**, **machine learning**, and **analytics**. It gives you everything in one place: notebooks for writing code, clusters to run your code, and tools for scheduling jobs, managing data, and working with teams.
+**Interview answer:**
 
-It is built on **Apache Spark**, which is a powerful engine to process large-scale data quickly.
+"Databricks is a unified data and AI platform built on Apache Spark. It lets teams do ETL, analytics, and ML on one platform, with Delta Lake for reliable storage and Unity Catalog for governance."
 
----
+## **2. Architecture: Control Plane vs Data Plane**
+This is the most important architecture question.
 
-## ✅ Why Use Databricks?
-
-| Feature                  | What it Means                                             |
-| ------------------------ | --------------------------------------------------------- |
-| 🚀 Built on Apache Spark | Fast engine for big data processing                       |
-| ⚙️ Fully Managed         | No need to install or manage servers                      |
-| 📦 Unified Platform      | Do ETL, run analytics, build ML models — all in one place |
-| ☁️ Cloud-Native          | Runs on AWS, Azure, or GCP                                |
-| 🤝 Collaboration         | Teams can work together on notebooks                      |
-| 🔐 Secure                | Supports roles, permissions, and data governance          |
-
----
-
-## 🏗️ Databricks Architecture Overview
-
-Databricks is made up of **two main parts**:
-
-### 1. 🧭 Control Plane (Managed by Databricks)
-
-* Hosted in **Databricks’ own cloud account**
-* Handles:
-
-  * User interface (UI)
-  * Notebooks
-  * Job scheduler
-  * REST APIs
-  * Metadata about clusters and jobs
-* **Does not have access to your actual data**
-
-### 2. ⚙️ Data Plane (Runs in Your Cloud Account)
-
-* Where your **compute resources (clusters)** run
-* Accesses your **cloud storage (like S3, ADLS, or GCS)**
-* Runs your:
-
-  * ETL code
-  * ML pipelines
-  * SQL queries
-* Your **data never leaves your cloud** – it's processed securely in your account
-
----
-
-## 🔁 How Control Plane and Data Plane Work Together
-
-* You use the **UI or APIs** in the **control plane** to:
-
-  * Create clusters
-  * Run notebooks
-  * Schedule jobs
-* The **control plane tells the data plane what to do**
-* The **data plane does the actual work**: reads data, runs your code, and stores results
-
----
-
-## 📊 Architecture Diagram (Text Representation)
+| | Control Plane | Data Plane |
+| --- | --- | --- |
+| Where it runs | Databricks' own cloud account | Your own cloud account |
+| What it does | Web UI, notebooks, job scheduler, REST APIs, cluster management, user authentication | Runs clusters and SQL warehouses, reads and writes your data in S3 / ADLS / GCS |
+| Your data | Does not process or store your data | Data is processed here and stays in your cloud |
 
 ```
-+--------------------+       +------------------------+
-|  Databricks Control|       |     Notebooks / APIs   |
-|  Plane (Managed by |<----->|  Job Scheduler / UI    |
-|  Databricks)       |       +------------------------+
-+---------+----------+
-          |
-          | Sends commands
-          v
-+---------+----------+       +--------------------+
-|  Compute Clusters   |       |  SQL Warehouses     |
-|  (Data Plane - Your |       |  (for BI and SQL)    |
-|  Cloud Account)     |       +--------------------+
-+---------+----------+
-          |
-          | Reads / Writes Data
-          v
-+-------------------------------+
-|   Cloud Storage (S3 / ADLS)   |
-+-------------------------------+
+You click "Run"  →  Control Plane (instruction)  →  Data Plane (cluster runs the code on your storage)
 ```
 
----
+**Interview answer:**
 
-## 🧱 Core Components in Databricks
+"The control plane is managed by Databricks and handles the UI, scheduling, and cluster management. The data plane is in the customer's cloud account where compute runs and data is processed, so the data never leaves the customer's environment."
 
-### 🔹 Clusters
+**Note:** With **Serverless compute**, the compute runs in a Databricks-managed account instead of yours, but it is still isolated and governed.
 
-* A **group of virtual machines** (VMs)
-* Used to **run Spark code**
-* Can be:
+## **3. Core Terms at a Glance**
 
-  * **Interactive**: for notebooks
-  * **Job clusters**: for scheduled jobs
-* Can auto-scale up/down as needed
+| Term | Simple meaning |
+| --- | --- |
+| Cluster | Group of cloud VMs that run Spark code (interactive or job clusters) |
+| Notebook | Web-based coding environment (Python, SQL, Scala, R) |
+| Job | Scheduled or automated run of notebooks and scripts; supports multi-task workflows, retries, and alerts |
+| SQL Warehouse | Compute built for SQL and BI tools |
+| Git folders (Repos) | Git integration with GitHub, GitLab, Bitbucket |
+| DBFS | File system layer over cloud storage (`/dbfs/...`) |
+| `dbutils` | Helper utility for files, secrets, widgets, and notebook control |
+| Magic commands | Notebook shortcuts such as `%sql`, `%fs`, `%run` |
+| Widgets | Input controls that make notebooks parameterized |
 
----
+**Useful examples:**
 
-### 📓 Notebooks
+```python
+dbutils.fs.ls("/databricks-datasets")          # list files
+dbutils.widgets.text("env", "dev")             # create a widget
+```
 
-* Interactive coding environments
-* Support **Python, SQL, Scala, and R**
-* Useful for:
+```
+%sql SELECT * FROM prod_catalog.sales.orders   -- run SQL in a Python notebook
+%run ./common_functions                        -- run another notebook
+```
 
-  * Data exploration
-  * Building ETL pipelines
-  * Training ML models
-* Can be shared and commented on by team members
+**Good to know:** DBFS root and mounts are now considered legacy. For new work, use **Unity Catalog Volumes** for files and Unity Catalog tables for data.
 
----
+## **4. Key Platform Components**
 
-### 📅 Jobs
+| Component | One-line purpose |
+| --- | --- |
+| Delta Lake | Storage layer on Parquet that adds ACID transactions, schema evolution, and time travel |
+| Unity Catalog | Central governance for access, metadata, and lineage |
+| Jobs / Workflows | Orchestration of multi-step pipelines |
+| SQL Warehouses | SQL and BI workloads |
+| MLflow | ML experiment tracking and model management |
+| Auto Loader | Incremental file ingestion |
 
-* Used to **run notebooks or scripts automatically**
-* You can create **multi-task workflows**
+## **5. Quick Interview Revision**
 
-  * Example: Ingest → Clean → Train → Export
-* Supports:
+| # | Interview Question | One-Line Answer |
+| - | --- | --- |
+| 1 | What is Databricks? | A unified Lakehouse platform on Apache Spark for ETL, analytics, and ML. |
+| 2 | Control plane vs data plane? | Control plane manages UI, jobs, and clusters (Databricks account); data plane runs compute and processes data (your account). |
+| 3 | Does Databricks see my data? | The control plane does not process or store it; data is processed in the data plane. |
+| 4 | Interactive vs job cluster? | Interactive is for development; job clusters run scheduled workloads and terminate afterwards. |
+| 5 | What is `dbutils`? | A utility library for file operations, secrets, widgets, and notebook control. |
+| 6 | What is a widget? | An input control that makes a notebook parameterized. |
+| 7 | What is Delta Lake? | A storage layer adding ACID transactions and time travel to data lakes. |
 
-  * Retry policies
-  * Alerts
-  * Parameter passing
+## **6. My Notes Index**
 
----
-
-### 🏢 SQL Warehouses
-
-* Special compute engine used for **running SQL queries**
-* Optimized for **BI dashboards** (Power BI, Tableau)
-* Auto-start and auto-scale
-* Works with **Databricks SQL Editor**
-
----
-
-### 💾 Delta Lake
-
-* Storage layer built on top of Parquet
-* Brings **database features to data lakes**
-* Supports:
-
-  * **ACID Transactions**
-  * **Schema evolution**
-  * **Time travel** (versioned data)
-  * **Streaming + Batch** processing
-* File format: `.delta`
-
----
-
-### 🔐 Unity Catalog
-
-* Central tool for **managing permissions and governance**
-* You can:
-
-  * Assign roles to users/groups
-  * Control access to tables, columns, and rows
-  * See data lineage (where data came from)
-  * Audit data usage
-* Works across **multiple workspaces and clouds**
-
----
-
-## 🧩 How Databricks Helps in Real Projects
-
-| Task             | How Databricks Helps                      |
-| ---------------- | ----------------------------------------- |
-| Data Ingestion   | Use Autoloader or Spark to load data      |
-| ETL              | Clean and transform data using Delta Lake |
-| Machine Learning | Use MLflow and Notebooks                  |
-| Data Analytics   | SQL Warehouse and Dashboards              |
-| Job Scheduling   | Use Jobs and multi-task workflows         |
-| Data Governance  | Use Unity Catalog for access control      |
-
----
-
-## ⚙️ Databricks Deployment on Cloud
-
-Databricks can be deployed on:
-
-| Cloud Provider | Notes                                             |
-| -------------- | ------------------------------------------------- |
-| AWS            | Uses S3 for storage, EC2 for compute              |
-| Azure          | Uses ADLS Gen2 for storage, AAD for auth          |
-| Google Cloud   | Uses GCS for storage, GKE or Dataproc for compute |
-
----
-
-## 📝 Summary
-
-* **Databricks** is a **cloud-based unified platform** for data engineering, ML, and analytics.
-* It separates the **Control Plane** (managed by Databricks) and **Data Plane** (in your cloud) for security and control.
-* Key components:
-
-  * **Clusters** for compute
-  * **Notebooks** for interactive development
-  * **Jobs** for automation
-  * **SQL Warehouses** for SQL and BI tools
-  * **Delta Lake** for reliable storage
-  * **Unity Catalog** for data governance
-* Supports **all major clouds** and scales easily for big data workloads.
+| Topic | File |
+| --- | --- |
+| Unity Catalog basics | `Readme.md` (Part 1) |
+| Unity Catalog governance and sharing | `Unity_Catalog_Governance_and_Sharing.md` (Part 2) |
+| BI tools integration | `BI_Tools_Integration_with_Databricks.md` (Part 3) |
